@@ -17,6 +17,7 @@ Only the display changes. Events are saved with their real dates and times, so t
 
 - Works in week and day view. All-day events stay on their real date.
 - The last column (and day view) can't show events that *start* after midnight, because Calendar doesn't load the next day there. You can still create them; they appear at the top of the next week.
+- For the same reason, overnight events in the last column (and day view) can be moved but not resized by their edge. Click them to change the end time.
 - Outside English, the after-midnight half of an overnight event in that last column may not be drawn. Its saved time is still right.
 - An event that crosses midnight can be shortened to 12:15am by dragging its bottom edge. To end it earlier, click it and edit the time.
 - Google can change Calendar's page at any time. If something looks off, choose **midnight** to turn the extension off.

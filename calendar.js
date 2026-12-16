@@ -27,7 +27,7 @@
   }
 
   const px = (e, k) => parseFloat(e.style[k]) || 0;
-  const isOurs = (e) => /\bdsa-(extra|clone|ghost)/.test(e.className);
+  const isOurs = (e) => /\bdsa-(extra|box|ghost|label)/.test(e.className);
   const chipsIn = (cell) => [...cell.querySelectorAll(CHIP)].filter((e) => e.style.top && !isOurs(e));
   const laneOf = (cell) => [...cell.children].findLast((c) => c.tagName === 'DIV' && !c.style.top && !isOurs(c));
 
@@ -42,20 +42,16 @@
       width: calc(var(--dsa-width) + 1px); translate: var(--dsa-shift);
       border: solid var(--dsa-line); border-width: 1px 0 0 1px; margin-top: -1px;
       background: repeating-linear-gradient(transparent 0 calc(var(--dsa-hour) - 1px), var(--dsa-line) calc(var(--dsa-hour) - 1px) var(--dsa-hour)) }
-    .dsa-moved { translate: var(--dsa-x) var(--dsa-y) }
-    .dsa-joined { border-top-left-radius: 0 !important; border-top-right-radius: 0 !important;
-      padding-top: 3px !important; margin-top: -3px !important }
-    .dsa-aligned { left: var(--dsa-left) !important; width: var(--dsa-wide) !important }
-    .dsa-joined * { color: transparent !important }
-    .dsa-open { z-index: 10 !important; overflow: visible !important; border-bottom-left-radius: 0 !important; border-bottom-right-radius: 0 !important }
-    .dsa-rest { box-sizing: border-box !important; padding-top: var(--dsa-cut) !important; clip-path: inset(var(--dsa-cut) 0 0 0) }
-    .dsa-clone { overflow: hidden !important }`;
+    .dsa-moved { translate: var(--dsa-x) var(--dsa-y); max-height: var(--dsa-room) !important; overflow: clip !important }`;
 
-  const CLASSES = ['dsa-moved', 'dsa-joined', 'dsa-aligned', 'dsa-open', 'dsa-rest', 'dsa-lane'];
-  const originals = new WeakMap(); // clone -> Calendar's own element
+  const CLASSES = ['dsa-moved', 'dsa-lane'];
+  const chipOf = new WeakMap(); // our box -> Calendar's own element
+  const hideStyle = document.createElement('style');
+  const chipWithId = (id) => `${CHIP}[data-eventid="${CSS.escape(id)}"]`;
+  const boxes = new Map(); // column and event id -> our box and what it shows
 
   function reset() {
-    document.querySelectorAll('.dsa-extra, .dsa-label, .dsa-clone').forEach((e) => e.remove());
+    document.querySelectorAll('.dsa-label').forEach((e) => e.remove());
     for (const c of CLASSES) document.querySelectorAll('.' + c).forEach((e) => e.classList.remove(c));
   }
 
@@ -63,23 +59,128 @@
   const timed = (cell) =>
     [...cell.querySelectorAll(':scope > [style*="top"], :scope > * > [style*="top"]')].filter((e) => !isOurs(e));
 
-  const isEvent = (e) => e.matches(CHIP);
-
   // End time of an event whose next-day part isn't on the page, read from "11pm – 3am".
   function labelEnd(chip) {
-    const m = chip.innerText.match(/[–-]\s*(\d{1,2})(?:[:.](\d\d))?\s*([ap]m)?\s*$/im);
+    const text = chip.innerText;
+    const m = text.match(/[–-]\s*(\d{1,2})(?:[:.](\d\d))?\s*([ap]m)?\s*$/im) ??
+      text.match(/ at (\d{1,2})(?::(\d\d))?\s*([ap]m),/i); // short chips: "... to March 16 at 4:15am, title"
     if (!m) return 0;
     return (m[3] ? (m[1] % 12) + (/p/i.test(m[3]) ? 12 : 0) : +m[1] % 24) + (m[2] || 0) / 60;
   }
 
-  function clone(chip, top, height) {
-    const c = chip.cloneNode(true);
-    c.classList.add('dsa-clone');
-    c.style.top = top + 'px';
-    c.style.height = height + 'px';
-    originals.set(c, chip);
-    chip.parentElement.append(c);
-    return c;
+  // Calendar splits an event at midnight into one chip per day, which can't be made to look or act
+  // like one block. So we hide the chips of any event that touches the late hours and draw it
+  // ourselves, as one box per shifted day.
+  function drawEvents(g, hours, uncropped) {
+    const seen = new Set();
+    const events = [];
+    for (const chip of g.cells.flatMap(chipsIn)) {
+      if (seen.has(chip)) continue;
+      const event = eventOf(g, chip);
+      const { parts, start, end } = event;
+      parts.forEach((p) => seen.add(p));
+      if (!isLate(start, end, hours) || (uncropped && start < hours)) continue;
+      const [first] = parts;
+      events.push({
+        parts, start, end, look: lookOf(first), left: first.offsetLeft, width: first.offsetWidth,
+        z: (+getComputedStyle(first).zIndex || 5) + (start % DAY < hours ? 50 : 0),
+        // Calendar's own wording, unless the chip was too short to show both times.
+        label: first.innerText.split('\n').findLast((t) => /\d.* – /.test(t)) ?? timeText(g, start, end),
+      });
+    }
+    // Keep boxes between redraws: replacing one under the pointer would swallow the click.
+    const old = new Map(boxes);
+    for (const b of events) {
+      for (const part of split(b.start, b.end, hours)) {
+        if (!g.cells[part.col]) continue;
+        const id = b.parts[0].dataset.eventid;
+        const key = `${part.col} ${id}`;
+        const entry = old.get(key) ?? { box: document.createElement('div') };
+        const { box } = entry;
+        const look = JSON.stringify([part, b.look, b.label, b.left, b.width, b.z, g.hour]);
+        if (entry.look !== look) {
+          entry.look = look;
+          paint(box, g, part, b.look, b.label);
+          box.className = 'dsa-box';
+          box.dataset.id = id;
+          box.style.left = b.left + 'px';
+          box.style.width = b.width + 'px';
+          box.style.zIndex = b.z;
+          if (b.left > 2) box.style.boxShadow = `0 0 0 1px ${b.look.edge}`; // overlaps another event
+        }
+        chipOf.set(box, b.parts[0]);
+        if (box.parentElement !== g.cells[part.col]) g.cells[part.col].append(box);
+        boxes.set(key, entry);
+        old.delete(key);
+      }
+    }
+    for (const [key, { box }] of old) {
+      box.remove();
+      boxes.delete(key);
+    }
+    // By id rather than by element, because Calendar briefly leaves stale copies after a change.
+    const ids = events.map((b) => chipWithId(b.parts[0].dataset.eventid));
+    const hide = ids.length ? `${ids} { opacity: 0 !important; pointer-events: none !important }` : '';
+    if (hideStyle.textContent !== hide) hideStyle.textContent = hide;
+  }
+
+  // Cut a time span into our shifted days.
+  function split(a, b, hours) {
+    const list = [];
+    for (let from = a; from < b - 0.01;) {
+      const col = Math.floor((from - hours) / DAY);
+      const to = Math.min(b, (col + 1) * DAY + hours);
+      list.push({ col, from: from - col * DAY, to: to - col * DAY, starts: from === a, ends: to === b });
+      from = to;
+    }
+    return list;
+  }
+
+  function paint(box, g, { from, to, starts, ends }, look, label) {
+    const length = to - from;
+    const height = length * g.hour - 2;
+    const [top, bottom] = [starts ? 6 : 0, ends ? 6 : 0];
+    const line = Math.min(15, height);
+    box.style.cssText = `position:absolute;left:0;right:0;top:${from * g.hour - 1}px;height:${height}px;box-sizing:border-box;overflow:hidden;
+      padding:${length < 0.75 ? Math.max(0, (height - line) / 2) : 4}px 8px;border-radius:${top}px ${top}px ${bottom}px ${bottom}px;
+      font:400 ${Math.min(12, line)}px/${line}px 'Google Sans Text','Google Sans',Roboto,Arial,sans-serif;letter-spacing:.1px;cursor:default;user-select:none`;
+    box.style.background = look.background;
+    box.style.color = look.color;
+    box.style.textDecoration = look.decoration;
+    box.setAttribute('aria-hidden', 'true'); // screen readers keep using Calendar's own element
+    box.textContent = '';
+    if (length < 0.4 && !starts) return; // just the tail of a block that is labelled in the column before
+    const title = document.createElement('div');
+    title.textContent = look.title;
+    title.style.cssText = 'font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    box.append(title);
+    if (length < 0.75) return title.append(', ' + label);
+    const time = document.createElement('div');
+    time.textContent = label;
+    time.style.cssText = 'overflow:hidden;white-space:nowrap';
+    box.append(time);
+  }
+
+  function lookOf(chip) {
+    const s = chip && getComputedStyle(chip);
+    const text = chip?.children[1];
+    const leaf = text && ([...text.querySelectorAll('*')].find((e) => !e.children.length && e.innerText) ?? text);
+    return {
+      title: text?.innerText.split('\n')[0].replace(/,\s*$/, '') || '(No title)',
+      background: s?.background ?? draftColor ?? '#4b99d2',
+      color: leaf ? getComputedStyle(leaf).color : '#1f1f1f',
+      decoration: leaf ? getComputedStyle(leaf).textDecorationLine : 'none',
+      edge: pageColor(),
+    };
+  }
+
+  // The colour behind the grid, for the thin outline between overlapping events.
+  function pageColor() {
+    for (let e = grid()?.row; e; e = e.parentElement) {
+      const c = getComputedStyle(e).backgroundColor;
+      if (!/, 0\)$/.test(c)) return c;
+    }
+    return 'transparent';
   }
 
   function render() {
@@ -87,7 +188,12 @@
     const hours = startHour();
     const g = hours && grid();
     style.disabled = !g;
-    if (!g) return;
+    if (!g) {
+      document.querySelectorAll('.dsa-extra, .dsa-box').forEach((e) => e.remove());
+      boxes.clear();
+      hideStyle.textContent = '';
+      return;
+    }
     const { cells, row, labels, hour } = g;
     const extra = hours * hour;
     const full = DAY * hour;
@@ -114,17 +220,16 @@
       list.append(l);
     }
 
-    // The part of the same event that ends at midnight in column i.
-    const before = (i, e) => chipsIn(cells[i]).find((p) => p.dataset.eventid === e.dataset.eventid &&
-      px(p, 'top') + px(p, 'height') > full - 8);
-
     const lefts = cells.map((c) => c.getBoundingClientRect().left);
     cells.forEach((cell, i) => {
       const items = timed(cell);
       // The hours below midnight belong to the next day, so its column draws them (and gets their clicks).
       let lane = cells[i + 1] && laneOf(cells[i + 1]);
-      if (lane) lane.classList.add('dsa-lane');
-      else {
+      const spare = cell.querySelector(':scope > .dsa-extra');
+      if (lane) {
+        lane.classList.add('dsa-lane');
+        spare?.remove();
+      } else if (!(lane = spare)) {
         lane = document.createElement('div');
         lane.className = 'dsa-extra';
         cell.append(lane);
@@ -132,48 +237,24 @@
       lane.style.setProperty('--dsa-width', cell.offsetWidth + 'px');
       lane.style.setProperty('--dsa-shift', lefts[i] - (lefts[i + 1] ?? lefts[i]) + 'px');
 
+      // Hidden chips move too: Calendar opens its popups beside them.
       for (const e of items) {
-        const top = px(e, 'top');
-        const bottom = top + px(e, 'height');
-
-        if (i > 0 && top < extra - 1) {
-          let moved = e;
-          if (bottom > extra + 1) {
-            // Crosses the day start: the early part goes to the previous day, the rest stays.
-            moved = clone(e, top, extra - top);
-            e.classList.add('dsa-rest');
-            e.style.setProperty('--dsa-cut', extra - top + 'px');
-          }
-          moved.classList.add('dsa-moved');
-          moved.style.setProperty('--dsa-x', lefts[i - 1] - lefts[i] + 'px');
-          moved.style.setProperty('--dsa-y', full + 'px');
-          if (isEvent(e) && top < 0) {
-            moved.classList.add('dsa-joined');
-            const evening = before(i - 1, e);
-            evening?.classList.add('dsa-open');
-            // Line both halves up when only the evening one shares its column with other events.
-            if (evening && /\(100%/.test(e.style.width)) {
-              moved.style.setProperty('--dsa-left', evening.style.left);
-              moved.style.setProperty('--dsa-wide', evening.style.width);
-              moved.classList.add('dsa-aligned');
-            }
-          }
-        } else if (i === cells.length - 1 && isEvent(e) && bottom > full - 8) {
-          const end = Math.min(labelEnd(e), hours);
-          if (end) {
-            clone(e, full - 1, end * hour - 2).classList.add('dsa-joined');
-            e.classList.add('dsa-open');
-          }
-        }
+        if (i === 0 || px(e, 'top') >= extra - 1) continue;
+        e.classList.add('dsa-moved');
+        e.style.setProperty('--dsa-x', lefts[i - 1] - lefts[i] + 'px');
+        e.style.setProperty('--dsa-y', full + 'px');
+        e.style.setProperty('--dsa-room', extra - px(e, 'top') + 'px'); // or it would add scrolling below the last hour
       }
     });
+    drawEvents(g, hours, orphan);
   }
 
   // Runs before the browser paints, so Calendar's own layout is never seen.
   const observer = new MutationObserver((records) => {
     const nodes = (r) => [...r.addedNodes, ...r.removedNodes];
     const relevant = records.some((r) => r.type === 'childList'
-      ? nodes(r).some((n) => n.nodeType === 1 && !isOurs(n) && (r.target.closest(`${GRID}, ${LABELS}`) || n.querySelector(CELL)))
+      ? [...r.removedNodes].some((n) => /\bdsa-(box|extra|label)/.test(n.className)) // Calendar cleared ours
+        || nodes(r).some((n) => n.nodeType === 1 && !isOurs(n) && (r.target.closest(`${GRID}, ${LABELS}`) || n.querySelector(CELL)))
       : r.target === root || (!isOurs(r.target) && r.target.closest(GRID)));
     if (relevant) refresh();
     settle();
@@ -234,6 +315,7 @@
 
   let drag = null;
   let swallowClick = false;
+  let owned = false; // whether the latest press was ours to handle
 
   const snap = (h) => Math.round(h * 4) / 4;
   const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
@@ -274,20 +356,18 @@
     const { col, h } = locate(g, e);
     const d = { g, hours, col, grab: col * DAY + h, x: e.clientX, y: e.clientY, last: e, moved: false, own: h > DAY };
 
-    const shown = e.target.closest(CHIP);
-    if (!shown) {
-      return { ...d, mode: 'create', own: d.own && !!g.cells[col + 1] }; // the last column has no next day to use
-    }
-    if (!('dragsourceType' in shown.dataset)) return null; // can't be moved, e.g. someone else's event
-    // Check the class too: Calendar may recycle one of our clones for a different event.
-    d.chip = shown.matches('.dsa-clone') ? originals.get(shown) : shown;
+    const shown = e.target.closest(`${CHIP}, .dsa-box`);
+    if (!shown) return { ...d, mode: 'create', own: d.own && !!g.cells[col + 1] }; // the last column has no next day to use
+    const ours = shown.matches('.dsa-box');
+    d.chip = ours ? chipOf.get(shown) : shown;
     if (!d.chip?.isConnected) return null;
     d.event = eventOf(g, d.chip);
-    const { start, end } = d.event;
-    if (start < hours) return null; // shown uncropped in the first column; Calendar can handle it
+    d.own = ours;
+    // Can't be moved, e.g. someone else's event. Our boxes still need to pass clicks on.
+    if (!('dragsourceType' in d.chip.dataset) || d.event.start < hours) return ours ? { ...d, mode: 'click' } : null;
     const box = shown.getBoundingClientRect();
-    const edge = box.bottom - e.clientY <= Math.min(8, box.height / 3) && end <= d.grab + 0.5 && handleOf(d.event.parts.at(-1));
-    return { ...d, mode: edge ? 'resize' : 'move', own: d.own || isLate(start, end, hours) };
+    const edge = box.bottom - e.clientY <= Math.min(8, box.height / 3) && handleOf(d.event.parts.at(-1));
+    return { ...d, mode: edge ? 'resize' : 'move' };
   }
 
   // The start and end the drag would give right now. Like Calendar, new edges snap outwards.
@@ -316,10 +396,11 @@
   }
 
   function update(d) {
+    if (d.mode === 'click') return;
     if (!d.moved && Math.hypot(d.last.clientX - d.x, d.last.clientY - d.y) < 4) return;
     if (!d.moved) {
       d.moved = true;
-      d.look = look(d);
+      d.look = lookOf(d.event?.parts[0]);
       if (d.own) takeOver(d);
     }
     const [a, b] = result(d);
@@ -366,7 +447,10 @@
       if (!('keyboardactiontype' in d.chip.dataset)) return;
       const col = d.g.cells.findIndex((c) => c.contains(d.chip));
       const h = (px(d.chip, 'top') + px(d.chip, 'height') / 2) / d.g.hour;
-      replay(d.chip, [col, h], [col, h]);
+      setTimeout(() => { // after the real click, which would close the popup again
+        if (d.clicks > 1) d.chip.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, view: window, detail: 2 }));
+        else replay(d.chip, [col, h], [col, h]);
+      });
       return;
     }
     const [a, b] = result(d);
@@ -375,7 +459,7 @@
       replay(laneOf(d.g.cells[d.col]), [d.col, 12], [d.col, 12]);
       return;
     }
-    d.look ??= look(d);
+    d.look ??= lookOf(d.event?.parts[0]);
     if (d.event && a === d.event.start && b === d.event.end) return clear();
     draw(d, a, b);
     // Keep the preview up until Calendar shows the result.
@@ -408,19 +492,22 @@
       swallowClick = false;
       if (drag) cancel();
       drag = begin(e);
+      owned = !!drag?.own;
       if (!drag) return;
       clear();
       if (drag.own) drag.g.row.setPointerCapture(e.pointerId);
     } else if (type === 'click' && swallowClick) {
       swallowClick = false;
       return stop(e);
-    } else if (!drag) return;
+    } else if (type === 'dblclick' && owned) return stop(e);
+    else if (!drag) return;
 
     const d = drag;
     if (type === 'pointermove' || type === 'pointerup') d.last = e;
     if (type === 'pointermove') update(d);
     if (type === 'mouseup') {
       drag = null;
+      d.clicks = e.detail;
       if (d.own) swallowClick = true;
       if (d.own || d.cover) finish(d);
     } else if (type === 'pointercancel') cancel();
@@ -447,7 +534,9 @@
 
   // Fade the dragged event by id, so it stays faded even if Calendar redraws it.
   function fade(d, opacity) {
-    if (d.chip) fadeStyle.textContent = `${CHIP}[data-eventid="${CSS.escape(d.chip.dataset.eventid)}"] { opacity: ${opacity} !important }`;
+    if (!d.chip) return;
+    const id = d.chip.dataset.eventid;
+    fadeStyle.textContent = `${chipWithId(id)}, .dsa-box[data-id="${CSS.escape(id)}"] { opacity: ${opacity} !important }`;
   }
 
   function clear() {
@@ -470,26 +559,17 @@
     if (!pending) return;
     const g = grid();
     const popup = dialog();
-    const done = g?.cells.flatMap(chipsIn).find((c) => {
+    const chips = g?.cells.flatMap(chipsIn) ?? [];
+    const done = chips.find((c) => {
       const fresh = !pending.ids.has(c.dataset.eventid);
       if (!fresh && c.dataset.eventid !== pending.id) return false;
-      const { start, end } = eventOf(g, c);
+      const { parts, start, end } = eventOf(g, c);
+      // Calendar briefly leaves stale copies behind; wait until only the result is left.
+      if (chips.filter((o) => o.dataset.eventid === c.dataset.eventid).length > parts.length) return false;
       return Math.abs(start - pending.a) < 0.26 && (Math.abs(end - pending.b) < 0.26 || pending.b - pending.a < 0.75);
     });
     if (done && !pending.id) draftColor = getComputedStyle(done).backgroundColor;
     if (done || (pending.id && popup && popup !== pending.popup)) clear();
-  }
-
-  function look(d) {
-    const part = d.event?.parts[0];
-    const s = part && getComputedStyle(part);
-    const text = part?.children[1];
-    const leaf = text && ([...text.querySelectorAll('*')].find((e) => !e.children.length && e.innerText) ?? text);
-    return {
-      title: text?.innerText.split('\n')[0].replace(/,\s*$/, '') || '(No title)',
-      background: s?.backgroundColor ?? draftColor ?? '#4b99d2',
-      color: leaf ? getComputedStyle(leaf).color : '#1f1f1f',
-    };
   }
 
   // "11pm – 3am", or "23:00 – 03:00" when Calendar uses the 24-hour clock.
@@ -505,28 +585,21 @@
   }
 
   function draw(d, a, b) {
-    const { hours } = d;
     const g = grid();
     if (!g) return;
     shown = [d, a, b];
     const label = timeText(g, a, b);
-    let n = 0;
-    // One box per column the event covers, in our shifted days.
-    for (let from = a; from < b; n++) {
-      const col = Math.floor((from - hours) / DAY);
-      const to = Math.min(b, (col + 1) * DAY + hours);
-      const box = ghosts[n] ??= document.createElement('div');
-      if (g.cells[col] && box.parentElement !== g.cells[col]) g.cells[col].append(box);
+    const parts = split(a, b, d.hours).filter((p) => g.cells[p.col]);
+    parts.forEach((part, i) => {
+      const box = ghosts[i] ??= document.createElement('div');
+      if (box.parentElement !== g.cells[part.col]) g.cells[part.col].append(box);
       box.className = 'dsa-ghost';
-      box.style.cssText = `position:absolute;left:0;right:0;top:${(from - col * DAY) * g.hour - 1}px;height:${(to - from) * g.hour - 2}px;
-        box-sizing:border-box;padding:${(b - a) < 0.75 ? 0 : 4}px 8px;overflow:hidden;border-radius:6px;z-index:1000;pointer-events:none;
-        font:500 12px/15px 'Google Sans Text','Google Sans',Roboto,Arial,sans-serif;box-shadow:0 3px 10px rgb(0 0 0/.35)`;
-      box.style.background = d.look.background;
-      box.style.color = d.look.color;
-      box.innerText = n ? '' : `${d.look.title}${(b - a) < 0.75 ? ', ' : '\n'}${label}`;
-      from = to;
-    }
-    ghosts.splice(n).forEach((e) => e.remove());
+      paint(box, g, part, d.look, label);
+      box.style.zIndex = 1000;
+      box.style.pointerEvents = 'none';
+      box.style.boxShadow = '0 3px 10px rgb(0 0 0/.35)';
+    });
+    ghosts.splice(parts.length).forEach((e) => e.remove());
   }
 
   // Closing a popup focuses the whole day column, and the browser would scroll to fit it.
@@ -537,7 +610,7 @@
 
   // ---- Start ----
 
-  for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mousemove', 'mouseup', 'click'])
+  for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mousemove', 'mouseup', 'click', 'dblclick'])
     window.addEventListener(t, onPointer, true);
   window.addEventListener('keydown', (e) => {
     if (!drag || !e.isTrusted || e.key !== 'Escape') return;
@@ -547,11 +620,21 @@
     }
     cancel();
   }, true);
+  // Calendar's hover cards and right-click menu need to reach its own element.
+  for (const t of ['mouseover', 'mouseout', 'contextmenu'])
+    window.addEventListener(t, (e) => {
+      const chip = e.isTrusted && !drag && e.target.matches?.('.dsa-box, .dsa-box *') && chipOf.get(e.target.closest('.dsa-box'));
+      if (!chip) return;
+      stop(e);
+      if (t === 'contextmenu') e.preventDefault();
+      const { clientX, clientY, screenX, screenY, button, buttons, detail } = e;
+      chip.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window, clientX, clientY, screenX, screenY, button, buttons, detail }));
+    }, true);
   window.addEventListener('blur', () => drag && cancel());
   window.addEventListener('scroll', () => drag?.moved && update(drag), true); // keep up with auto-scrolling
 
   const init = () => {
-    document.head.append(style, replayStyle, fadeStyle);
+    document.head.append(style, replayStyle, fadeStyle, hideStyle); // hiding wins over fading
     replayStyle.disabled = true;
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
     observer.observe(root, { attributes: true, attributeFilter: ['data-day-start'] });

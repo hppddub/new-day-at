@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Start New Day At",
+  "version": "1.0.0",
+  "description": "Google Calendar days that end when you sleep, not at midnight.",
+  "permissions": ["storage"],
+  "action": { "default_popup": "popup.html" },
+  "content_scripts": [
+    { "matches": ["https://calendar.google.com/*"], "js": ["settings.js"], "run_at": "document_start" },
+    { "matches": ["https://calendar.google.com/*"], "js": ["calendar.js"], "run_at": "document_start", "world": "MAIN" }
+  ]
+}

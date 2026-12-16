@@ -1,6 +1,6 @@
 # Start New Day At
 
-A tiny Chrome extension that lets Google Calendar days end when you sleep, not at midnight.
+A tiny Chrome extension for Google Calendar™ that lets each day run until you sleep, not until midnight.
 
 Click the icon, pick an hour, done. With **4am**, each column runs 4am to 4am, so 11pm–3am is one block on one day.
 
@@ -16,9 +16,15 @@ Only the display changes. Events are saved with their real dates and times, so t
 ## Good to know
 
 - Works in week and day view. All-day events stay on their real date.
-- The last column (and day view) can't show or create events that *start* after midnight, because Calendar doesn't load the next day there. If the first column has such an event, the hours before your day start stay visible so it isn't hidden.
-- To change an end time that falls after midnight, click the event and edit it; dragging that edge moves the whole event instead.
-- Filling in times after a drag expects Calendar in English.
-- Google can change Calendar's page at any time. If it looks off, set the hour to **midnight** to turn the extension off.
+- The last column (and day view) can't show events that *start* after midnight, because Calendar doesn't load the next day there. You can still create them; they appear at the top of the next week.
+- Outside English, the after-midnight half of an overnight event in that last column may not be drawn. Its saved time is still right.
+- An event that crosses midnight can be shortened to 12:15am by dragging its bottom edge. To end it earlier, click it and edit the time.
+- Google can change Calendar's page at any time. If something looks off, choose **midnight** to turn the extension off.
 
-No data leaves your browser. The only permission is `storage`, for the one setting.
+## Privacy
+
+No data is collected, stored or sent. See [PRIVACY.md](PRIVACY.md).
+
+---
+
+Not made, endorsed or sponsored by Google. Google Calendar is a trademark of Google LLC.

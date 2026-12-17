@@ -6,6 +6,8 @@ If you find yourself working past midnight, time blocks are annoyingly positione
 
 This extension only changes the display. Everything else like events, dates, reminders, and other processes should work and remain the same.
 
+![Before: an 11pm to 3am block is split across two days. After, with New Day At: it is one block on one day.](docs/before-after.svg)
+
 ## Install
 
 1. Download or clone this repo.

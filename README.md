@@ -1,10 +1,10 @@
 # New Day At
 
-A tiny Chrome extension for Google Calendar™ that lets each day run until you sleep, not until midnight.
+New Day At is a tiny Chrome extension for Google Calendar that lets you change when Google Calendar begins new days.
 
-Click the icon, pick an hour, done. With **4am**, each column runs 4am to 4am, so 11pm–3am is one block on one day.
+If you find yourself working past midnight, calendar blocks are annoyingly positioned all the way at the top of the next day. With New Day At, you can set your calendar to reset at any time past midnight so that everything you do before you sleep is organized cleanly without ugly breaks. 
 
-Only the display changes. Events are saved with their real dates and times, so they look normal on your phone and to anyone you share with.
+This extension only changes the display. Everything else like events, dates, reminders, and other processes remain the same. 
 
 ## Install
 
@@ -13,18 +13,17 @@ Only the display changes. Events are saved with their real dates and times, so t
 3. Click **Load unpacked** and choose this folder.
 4. Reload Google Calendar.
 
-## Good to know
+## Some Notes
 
 - Works in week and day view. All-day events stay on their real date.
-- The last column (and day view) can't show events that *start* after midnight, because Calendar doesn't load the next day there. You can still create them; they appear at the top of the next week.
+- The last column (and day view) can't show events that *start* after midnight because Calendar doesn't load the next day there. You can still create them, but they appear at the top of the next week.
 - For the same reason, overnight events in the last column (and day view) can be moved but not resized by their edge. Click them to change the end time.
-- Outside English, the after-midnight half of an overnight event in that last column may not be drawn. Its saved time is still right.
-- An event that crosses midnight can be shortened to 12:15am by dragging its bottom edge. To end it earlier, click it and edit the time.
-- Google can change Calendar's page at any time. If something looks off, choose **midnight** to turn the extension off.
+- The features described are working as of Dec 16, 2026. If GCal changes, this extension might break (but I will try to maintain this actively because I am also using it.)
+- If you find any bugs or have suggestions, please contact me! 
 
 ## Privacy
 
-No data is collected, stored or sent. See [PRIVACY.md](PRIVACY.md).
+No data is collected, stored, or sent. See [PRIVACY.md](PRIVACY.md).
 
 ---
 

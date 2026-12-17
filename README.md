@@ -1,4 +1,4 @@
-# Start New Day At
+# New Day At
 
 A tiny Chrome extension for Google Calendar™ that lets each day run until you sleep, not until midnight.
 

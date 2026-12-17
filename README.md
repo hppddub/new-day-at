@@ -1,10 +1,10 @@
 # New Day At
 
-New Day At is a tiny Chrome extension for Google Calendar that lets you change when Google Calendar begins new days.
+New Day At is a lightweight Chrome extension for Google Calendar that lets you change when Google Calendar begins new days.
 
-If you find yourself working past midnight, calendar blocks are annoyingly positioned all the way at the top of the next day. With New Day At, you can set your calendar to reset at any time past midnight so that everything you do before you sleep is organized cleanly without ugly breaks. 
+If you find yourself working past midnight, time blocks are annoyingly positioned all the way at the top of the next day (this is super unaesthetic and lame). With New Day At, you can set your calendar to reset at any time past midnight so that everything you do before you sleep is organized cleanly without ugly breaks.
 
-This extension only changes the display. Everything else like events, dates, reminders, and other processes remain the same. 
+This extension only changes the display. Everything else like events, dates, reminders, and other processes should work and remain the same.
 
 ## Install
 

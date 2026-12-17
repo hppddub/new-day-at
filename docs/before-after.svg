@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" role="img" aria-label="Before: an 11pm to 3am block is split across two days. After: it is one block on one day.">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700" viewBox="0 0 1200 700" role="img" aria-label="Before: an 11pm to 3am block is split across two days. After: it is one block on one day.">
 <style>
 .tw,.bt,.fl,.wob,.drip{transform-box:fill-box;transform-origin:center}
 .tw{animation:tw 1.8s ease-in-out infinite}.bt{animation:bt .9s ease-in-out infinite}

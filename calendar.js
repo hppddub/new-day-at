@@ -41,7 +41,8 @@
   style.textContent = `
     html.dsa-dragging, html.dsa-dragging *, html.dsa-dragging .dsa-box::after { cursor: ns-resize !important }
     .dsa-resizable::after { content: ''; position: absolute; inset: auto 0 0; height: min(8px, 33.333%); cursor: ns-resize }
-    ${ROW} { overflow: visible !important }
+    ${ROW} { overflow: visible !important; isolation: isolate }
+    .dsa-editor { translate: var(--dsa-editor-x) 0 }
     :is(${GRID}, ${LABELS}) { margin-top: var(--dsa-crop) !important; overflow-x: hidden !important }
     :is(${GRID}, ${LABELS})::after { content: ''; flex: none; width: 0; height: var(--dsa-height) }
     .dsa-lane::after, .dsa-extra { content: ''; position: absolute; top: 100%; left: -1px; height: var(--dsa-extra); box-sizing: border-box;
@@ -86,7 +87,9 @@
       const event = eventOf(g, chip);
       const { parts, start, end } = event;
       parts.forEach((p) => seen.add(p));
-      if (!isLate(start, end, hours) || (uncropped && start < hours)) continue;
+      // A block ending at midnight still needs a reachable handle below the last hour.
+      const midnight = end === (event.last + 1) * DAY && handleOf(parts.at(-1));
+      if ((!midnight && !isLate(start, end, hours)) || (uncropped && start < hours)) continue;
       const [first] = parts;
       events.push({
         parts, start, end, look: lookOf(first, edge ??= pageColor(g.row)), left: first.offsetLeft, width: first.offsetWidth,
@@ -118,6 +121,7 @@
         // Only the actual end can be resized, never a seam at the day boundary.
         box.classList.toggle('dsa-resizable', part.ends && b.start >= hours && b.end <= g.cells.length * DAY &&
           'dragsourceType' in b.parts[0].dataset && !!handleOf(b.parts.at(-1)));
+        if (part.starts && !('keyboardactiontype' in b.parts[0].dataset)) draftBox = box;
         chipOf.set(box, b.parts[0]);
         if (box.parentElement !== g.cells[part.col]) g.cells[part.col].append(box);
         boxes.set(key, entry);
@@ -196,6 +200,7 @@
   }
 
   function render(g, hours) {
+    draftBox = null;
     reset();
     style.disabled = !g;
     if (!g) {
@@ -268,9 +273,10 @@
       : r.target === root || (!isOurs(r.target) && r.target.closest(GRID)));
     if (relevant) refresh();
     settle();
+    scheduleEditor();
     if (shown && ghosts.some((e) => !e.isConnected)) draw(...shown); // Calendar's redraw can remove it
   });
-  const resizes = new ResizeObserver(() => refresh());
+  const resizes = new ResizeObserver(() => { refresh(); scheduleEditor(); });
   let watched;
 
   // Calendar sometimes reuses the same columns when changing dates.
@@ -328,6 +334,10 @@
     };
     try {
       for (const t of ['pointerdown', 'mousedown']) send(t, from, 1);
+      // Start a horizontal drag in the source column before entering the destination.
+      if (from[0] !== to[0] && from[1] === to[1]) {
+        for (const t of ['pointermove', 'mousemove']) send(t, [from[0], from[1] + 0.5], 1);
+      }
       for (const t of ['pointermove', 'mousemove', 'pointermove', 'mousemove']) send(t, to, 1);
       for (const t of ['pointerup', 'mouseup', 'click']) send(t, to, 0);
     } finally {
@@ -345,6 +355,41 @@
   const snap = (h) => Math.round(h * 4) / 4;
   const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
   const dialog = () => [...document.querySelectorAll('[role=dialog], [role=alertdialog]')].find((d) => d.offsetWidth);
+
+  // Calendar may anchor its quick editor to the original, unshifted column.
+  // Keep the editor above the grid if neither side has room.
+  let draftBox, shiftedPanel, editorFrame;
+  function scheduleEditor() {
+    if (!editorFrame && (draftBox || shiftedPanel || (pending && !pending.id))) {
+      editorFrame = requestAnimationFrame(positionEditor);
+    }
+  }
+  window.addEventListener('resize', scheduleEditor);
+
+  function positionEditor() {
+    editorFrame = null;
+    const box = draftBox?.isConnected ? draftBox : (pending && !pending.id ? ghosts[0] : null);
+    const popup = box && dialog();
+    const panel = popup?.matches('[role=dialog]') && popup.querySelector('input, [contenteditable=true]') ? popup : null;
+    if (shiftedPanel && panel !== shiftedPanel) {
+      shiftedPanel.classList.remove('dsa-editor');
+      shiftedPanel.style.removeProperty('--dsa-editor-x');
+      shiftedPanel = null;
+    }
+    if (!panel) return;
+    const r = panel.getBoundingClientRect(), b = box.getBoundingClientRect();
+    const offset = parseFloat(panel.style.getPropertyValue('--dsa-editor-x')) || 0;
+    const left = r.left - offset;
+    let x = left;
+    if (r.bottom > b.top && r.top < b.bottom && left < b.right && left + r.width > b.left) {
+      const choices = [b.left - r.width - 12, b.right + 12].filter(v => v >= 8 && v + r.width <= root.clientWidth - 8);
+      x = choices.sort((u, v) => Math.abs(u - left) - Math.abs(v - left))[0] ?? left;
+    }
+    if (Math.abs(x - r.left) < 0.5) return;
+    panel.style.setProperty('--dsa-editor-x', x - left + 'px');
+    panel.classList.add('dsa-editor');
+    shiftedPanel = panel;
+  }
 
   // Where the pointer is, as a column and hours below that column's midnight.
   function locate(g, e) {
@@ -504,9 +549,10 @@
     } else {
       // Calendar looks at the distance moved, so press wherever keeps both ends inside its day.
       const { parts, first, start } = d.event;
-      const rest = (a % DAY) - (start % DAY);
+      const delta = (a % DAY) - (start % DAY);
+      const rest = Math.abs(delta) < 1e-6 ? 0 : delta; // five-minute times can differ by rounding noise
       const from = DAY / 2 - rest / 2;
-      const extra = Math.sign(a - start) * 0.1; // Calendar drops any incomplete quarter hour
+      const extra = rest === 0 ? 0 : Math.sign(a - start) * 0.1; // Calendar drops any incomplete quarter hour
       replay(parts[0], [first, from], [Math.floor(a / DAY), from + rest + extra]);
     }
   }
@@ -531,6 +577,10 @@
 
     const d = drag;
     if (type === 'pointermove' || type === 'pointerup') d.last = e;
+    if (type === 'pointerup' && !d.moved && d.own) {
+      update(d); // a fast drop can arrive before the first move
+      if (!drag) return stop(e);
+    }
     if (type === 'pointermove') {
       if (!(e.buttons & 1)) return cancel(); // mouseup outside the browser
       update(d);

@@ -209,6 +209,61 @@ with sync_playwright() as playwright:
     clean()
     print("After-midnight creation and daytime pass-through passed")
 
+    # Calendar starts the drag in the source day before tracking its destination.
+    js("""window.moves = [];
+      document.addEventListener('mousemove', e => {
+        if (!e.isTrusted) moves.push([e.clientX,e.clientY])
+      })""")
+    for source, destination in [(1,2),(2,1)]:
+        reset(f"moves.length=0;chip({source},0.5,1.5)")
+        x,y = point()
+        mouse.move(x,y)
+        mouse.down()
+        mouse.move(x+120*(destination-source),y)
+        mouse.up()
+        assert js("actions") == [["a",destination*120+60,720]], js("actions")
+        assert js("moves[0][0]") == source*120+60
+        assert js("moves.at(-1)") == [destination*120+60,720]
+    print("Same-time moves in both directions passed")
+
+    reset("delete chip(0,23,24).dataset.keyboardactiontype")
+    x,y = point(".dsa-resizable", edge=True)
+    mouse.move(x,y)
+    mouse.down()
+    mouse.move(x,y+30)
+    assert js("document.querySelector('.dsa-ghost').offsetHeight") == 88
+    mouse.up()
+    assert js("actions") == [["a",60,1468]], js("actions")
+    print("11pm draft extended to 12:30am passed")
+
+    # Simulate a quick editor appearing before or after the native draft.
+    for column, left, width, expected in [(1,30,350,112),(6,480,350,238),
+                                          (1,200,350,200),(4,10,980,10)]:
+        reset("setup(7);chip(1,2,3,'guide')")
+        _, y = point()
+        mouse.click((column-1)*120+40, y-110)
+        assert js("actions.length") == 1
+        popup = f"""window.panel=document.createElement('div');
+          panel.role='dialog'; panel.innerHTML='<input><button>Save</button>';
+          panel.style.cssText='position:fixed;top:0;height:800px;left:{left}px;width:{width}px;background:white;z-index:10';
+          document.body.append(panel)"""
+        draft = f"delete chip({column},0.5,1.5,'draft').dataset.keyboardactiontype"
+        for step in ([popup,draft] if column == 1 else [draft,popup]):
+            js(step)
+        page.wait_for_function("x => panel.getBoundingClientRect().left === x", arg=expected, timeout=1200)
+        if expected == 112:
+            page.set_viewport_size({"width":420,"height":900})
+            page.wait_for_function("panel.getBoundingClientRect().left === 30", timeout=1200)
+            page.set_viewport_size({"width":1000,"height":900})
+            page.wait_for_function("panel.getBoundingClientRect().left === 112", timeout=1200)
+            js("cells[1].querySelector('[data-eventchip][data-eventid=draft]').remove()")
+            page.wait_for_function("!panel.classList.contains('dsa-editor')", timeout=1200)
+            assert js("panel.getBoundingClientRect().left") == 30
+        if width == 980:
+            assert js("panel.contains(document.elementFromPoint(390, document.querySelector('[data-id=draft]').getBoundingClientRect().top+5))")
+        js("panel.remove()")
+    print("Draft editor on either side, existing gap and narrow viewport passed")
+
     # Classic scrollbars can reserve layout space even when the mouse isn't scrolling.
     js("document.getElementById('scroll').style.scrollbarGutter='stable'")
     for scale in (1, 1.25, 1.5, 2):

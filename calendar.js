@@ -286,6 +286,20 @@
       d.g.cells.length === g.cells.length && g.cells.every((c, i) => c === d.g.cells[i]);
   }
 
+  // Calendar can replace either half of a split event while the pointer is down.
+  // Rebind only if the same movable event still occupies the original interval.
+  function rebindMove(d) {
+    const g = d.g;
+    const { first, start, end } = d.event;
+    const matches = chipsIn(g.cells[first]).filter(c => c.dataset.eventid === d.id);
+    if (matches.length !== 1 || !('dragsourceType' in matches[0].dataset)) return false;
+    const current = eventOf(g, matches[0]);
+    if (current.start !== start || current.end !== end) return false;
+    d.chip = matches[0];
+    d.event = current;
+    return true;
+  }
+
   function refresh() {
     const hours = startHour();
     const g = hours && grid();
@@ -293,7 +307,7 @@
     if (active && !sameGrid(active, g, hours)) {
       if (drag) cancel();
       else clear();
-    } else if (drag?.chip && !drag.chip.isConnected) cancel();
+    } else if (drag?.chip && !drag.chip.isConnected && !(drag.own && drag.mode === 'move')) cancel();
     render(g, hours);
     const row = g?.row;
     if (row !== watched) {
@@ -432,6 +446,7 @@
     const ours = shown.matches('.dsa-box');
     d.chip = ours ? chipOf.get(shown) : shown;
     if (!d.chip?.isConnected || !d.chip.dataset.eventid) return null;
+    d.id = d.chip.dataset.eventid;
     d.event = eventOf(g, d.chip);
     d.own = ours;
     // Can't be moved, e.g. someone else's event. Our boxes still need to pass clicks on.
@@ -511,6 +526,8 @@
   }
 
   function finish(d) {
+    // Resolve on release: the two halves may disappear and return in separate paints.
+    if (d.own && d.mode === 'move' && !rebindMove(d)) return clear();
     if (!d.moved && d.mode !== 'create') {
       clear();
       // As in Calendar, clicking a draft that is still being edited does nothing.
@@ -623,7 +640,7 @@
   // Fade the dragged event by id, so it stays faded even if Calendar redraws it.
   function fade(d, opacity) {
     if (!d.chip) return;
-    const id = d.chip.dataset.eventid;
+    const id = d.id;
     fadeStyle.textContent = `${chipWithId(id)}, .dsa-box[data-id="${CSS.escape(id)}"] { opacity: ${opacity} !important }`;
   }
 

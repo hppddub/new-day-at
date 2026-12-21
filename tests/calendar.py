@@ -226,6 +226,39 @@ with sync_playwright() as playwright:
         assert js("moves.at(-1)") == [destination*120+60,720]
     print("Same-time moves in both directions passed")
 
+    # A calendar redraw can replace the underlying chips during an otherwise valid drag.
+    for source,destination in [(1,2),(2,1)]:
+        for grab in (0.2,0.5,0.8):
+            for redraw in ("none", "replace", "staged"):
+                reset(f"setup(5);chip({source},22,24);chip({source+1},0,2)")
+                x,_ = point()
+                rect = page.locator(".dsa-box").bounding_box()
+                y = rect["y"] + grab * rect["height"]
+                mouse.move(x,y)
+                mouse.down()
+                mouse.move(x+120*(destination-source),y,steps=3)
+                assert js("!!document.querySelector('.dsa-ghost')")
+                if redraw == "staged":
+                    js("document.querySelectorAll('[data-eventchip]').forEach(c=>c.remove())")
+                    js(f"chip({source},22,24);void 0")
+                    js(f"chip({source+1},0,2);void 0")
+                elif redraw == "replace":
+                    js("document.querySelectorAll('[data-eventchip]').forEach(c=>c.replaceWith(c.cloneNode(true)))")
+                mouse.up()
+                assert js("actions.map(a=>a.slice(0,2))") == [["a",destination*120+60]], (source,grab,redraw,js("actions"))
+                js(f"document.querySelectorAll('[data-eventchip]').forEach(c=>c.remove());chip({destination},22,24);chip({destination+1},0,2);void 0")
+                assert js(f"cells[{destination}].querySelector('.dsa-box').offsetHeight") == 238
+                assert js("!document.querySelector('.dsa-ghost')")
+    for mutation in ["chip(1,22,24)", "cells[1].querySelector('[data-eventchip]').style.top='1259px'",
+                     "delete cells[1].querySelector('[data-eventchip]').dataset.dragsourceType"]:
+        reset("chip(1,22,24);chip(2,0,2)")
+        x,y = start()
+        mouse.move(x-120,y)
+        js(mutation+";void 0")
+        mouse.up()
+        clean()
+    print("Overnight moves, staged redraws and changed-event cancellation passed")
+
     reset("delete chip(0,23,24).dataset.keyboardactiontype")
     x,y = point(".dsa-resizable", edge=True)
     mouse.move(x,y)

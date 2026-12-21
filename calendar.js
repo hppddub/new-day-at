@@ -20,10 +20,14 @@
 
   function grid() {
     const cells = [...document.querySelectorAll(`[role=row] > ${CELL}`)];
-    if (!cells.length || cells[0].offsetHeight < 400) return null;
+    const height = cells[0]?.getBoundingClientRect().height;
+    if (!height || height < 400) return null;
     const row = cells[0].parentElement;
     const scroller = row.parentElement;
-    return { cells, row, scroller, labels: scroller.previousElementSibling, hour: cells[0].offsetHeight / DAY };
+    // Don't shift a partial grid or combine two weeks during navigation.
+    const lanes = cells.map(laneOf);
+    if (!scroller?.parentElement || cells.some((c, i) => c.parentElement !== row || !lanes[i])) return null;
+    return { cells, lanes, row, scroller, labels: scroller.previousElementSibling, hour: height / DAY };
   }
 
   const px = (e, k) => parseFloat(e.style[k]) || 0;
@@ -35,6 +39,8 @@
 
   const style = document.createElement('style');
   style.textContent = `
+    html.dsa-dragging, html.dsa-dragging *, html.dsa-dragging .dsa-box::after { cursor: ns-resize !important }
+    .dsa-resizable::after { content: ''; position: absolute; inset: auto 0 0; height: min(8px, 33.333%); cursor: ns-resize }
     ${ROW} { overflow: visible !important }
     :is(${GRID}, ${LABELS}) { margin-top: var(--dsa-crop) !important; overflow-x: hidden !important }
     :is(${GRID}, ${LABELS})::after { content: ''; flex: none; width: 0; height: var(--dsa-height) }
@@ -61,10 +67,10 @@
 
   // End time of an event whose next-day part isn't on the page, read from "11pm – 3am".
   function labelEnd(chip) {
-    const text = chip.innerText;
+    const text = chip.innerText.replace(/[\u00a0\u202f]/g, ' ');
     const m = text.match(/[–-]\s*(\d{1,2})(?:[:.](\d\d))?\s*([ap]m)?\s*$/im) ??
       text.match(/ at (\d{1,2})(?::(\d\d))?\s*([ap]m),/i); // short chips: "... to March 16 at 4:15am, title"
-    if (!m) return 0;
+    if (!m || +m[1] > (m[3] ? 12 : 23) || +m[2] > 59) return 0;
     return (m[3] ? (m[1] % 12) + (/p/i.test(m[3]) ? 12 : 0) : +m[1] % 24) + (m[2] || 0) / 60;
   }
 
@@ -74,6 +80,7 @@
   function drawEvents(g, hours, uncropped) {
     const seen = new Set();
     const events = [];
+    let edge;
     for (const chip of g.cells.flatMap(chipsIn)) {
       if (seen.has(chip)) continue;
       const event = eventOf(g, chip);
@@ -82,7 +89,7 @@
       if (!isLate(start, end, hours) || (uncropped && start < hours)) continue;
       const [first] = parts;
       events.push({
-        parts, start, end, look: lookOf(first), left: first.offsetLeft, width: first.offsetWidth,
+        parts, start, end, look: lookOf(first, edge ??= pageColor(g.row)), left: first.offsetLeft, width: first.offsetWidth,
         z: (+getComputedStyle(first).zIndex || 5) + (start % DAY < hours ? 50 : 0),
         // Calendar's own wording, unless the chip was too short to show both times.
         label: first.innerText.split('\n').findLast((t) => /\d.* – /.test(t)) ?? timeText(g, start, end),
@@ -108,6 +115,9 @@
           box.style.zIndex = b.z;
           if (b.left > 2) box.style.boxShadow = `0 0 0 1px ${b.look.edge}`; // overlaps another event
         }
+        // Only the actual end can be resized, never a seam at the day boundary.
+        box.classList.toggle('dsa-resizable', part.ends && b.start >= hours && b.end <= g.cells.length * DAY &&
+          'dragsourceType' in b.parts[0].dataset && !!handleOf(b.parts.at(-1)));
         chipOf.set(box, b.parts[0]);
         if (box.parentElement !== g.cells[part.col]) g.cells[part.col].append(box);
         boxes.set(key, entry);
@@ -143,7 +153,8 @@
     const line = Math.min(15, height);
     box.style.cssText = `position:absolute;left:0;right:0;top:${from * g.hour - 1}px;height:${height}px;box-sizing:border-box;overflow:hidden;
       padding:${length < 0.75 ? Math.max(0, (height - line) / 2) : 4}px 8px;border-radius:${top}px ${top}px ${bottom}px ${bottom}px;
-      font:400 ${Math.min(12, line)}px/${line}px 'Google Sans Text','Google Sans',Roboto,Arial,sans-serif;letter-spacing:.1px;cursor:default;user-select:none`;
+      font:400 ${Math.min(12, line)}px/${line}px 'Google Sans Text','Google Sans',Roboto,Arial,sans-serif;letter-spacing:.1px;user-select:none`;
+    box.style.cursor = look.cursor;
     box.style.background = look.background;
     box.style.color = look.color;
     box.style.textDecoration = look.decoration;
@@ -161,32 +172,31 @@
     box.append(time);
   }
 
-  function lookOf(chip) {
+  function lookOf(chip, edge) {
     const s = chip && getComputedStyle(chip);
     const text = chip?.children[1];
     const leaf = text && ([...text.querySelectorAll('*')].find((e) => !e.children.length && e.innerText) ?? text);
     return {
       title: text?.innerText.split('\n')[0].replace(/,\s*$/, '') || '(No title)',
+      cursor: s?.cursor ?? 'default',
       background: s?.background ?? draftColor ?? '#4b99d2',
       color: leaf ? getComputedStyle(leaf).color : '#1f1f1f',
       decoration: leaf ? getComputedStyle(leaf).textDecorationLine : 'none',
-      edge: pageColor(),
+      edge,
     };
   }
 
   // The colour behind the grid, for the thin outline between overlapping events.
-  function pageColor() {
-    for (let e = grid()?.row; e; e = e.parentElement) {
+  function pageColor(row) {
+    for (let e = row; e; e = e.parentElement) {
       const c = getComputedStyle(e).backgroundColor;
       if (!/, 0\)$/.test(c)) return c;
     }
     return 'transparent';
   }
 
-  function render() {
+  function render(g, hours) {
     reset();
-    const hours = startHour();
-    const g = hours && grid();
     style.disabled = !g;
     if (!g) {
       document.querySelectorAll('.dsa-extra, .dsa-box').forEach((e) => e.remove());
@@ -224,7 +234,7 @@
     cells.forEach((cell, i) => {
       const items = timed(cell);
       // The hours below midnight belong to the next day, so its column draws them (and gets their clicks).
-      let lane = cells[i + 1] && laneOf(cells[i + 1]);
+      let lane = g.lanes[i + 1];
       const spare = cell.querySelector(':scope > .dsa-extra');
       if (lane) {
         lane.classList.add('dsa-lane');
@@ -254,7 +264,7 @@
     const nodes = (r) => [...r.addedNodes, ...r.removedNodes];
     const relevant = records.some((r) => r.type === 'childList'
       ? [...r.removedNodes].some((n) => /\bdsa-(box|extra|label)/.test(n.className)) // Calendar cleared ours
-        || nodes(r).some((n) => n.nodeType === 1 && !isOurs(n) && (r.target.closest(`${GRID}, ${LABELS}`) || n.querySelector(CELL)))
+        || nodes(r).some((n) => n.nodeType === 1 && !isOurs(n) && (r.target.closest(`${GRID}, ${LABELS}`) || n.matches(CELL) || n.querySelector(CELL)))
       : r.target === root || (!isOurs(r.target) && r.target.closest(GRID)));
     if (relevant) refresh();
     settle();
@@ -263,9 +273,23 @@
   const resizes = new ResizeObserver(() => refresh());
   let watched;
 
+  // Calendar sometimes reuses the same columns when changing dates.
+  const dates = (g) => g.cells.map((c) => c.dataset.datekey).join(',');
+  function sameGrid(d, g, hours) {
+    return g && d.hours === hours && d.g.hour === g.hour && d.dates === dates(g) &&
+      d.g.cells.length === g.cells.length && g.cells.every((c, i) => c === d.g.cells[i]);
+  }
+
   function refresh() {
-    render();
-    const row = grid()?.row;
+    const hours = startHour();
+    const g = hours && grid();
+    const active = drag ?? shown?.[0];
+    if (active && !sameGrid(active, g, hours)) {
+      if (drag) cancel();
+      else clear();
+    } else if (drag?.chip && !drag.chip.isConnected) cancel();
+    render(g, hours);
+    const row = g?.row;
     if (row !== watched) {
       resizes.disconnect();
       if (row) resizes.observe(row);
@@ -287,18 +311,19 @@
     ${ROW} { overflow: visible !important }`;
 
   function replay(target, from, to) {
-    const { scroller, labels } = grid();
+    const g = grid();
+    if (!g || !target?.isConnected || !g.cells[from[0]] || !g.cells[to[0]]) return clear();
+    const { scroller, labels } = g;
     const top = scroller.scrollTop;
     style.disabled = true;
     replayStyle.disabled = false;
     scroller.scrollTop = 0;
-    const { cells, hour } = grid();
     const send = (type, [col, h], buttons) => {
-      const r = cells[col].getBoundingClientRect();
+      const r = g.cells[col].getBoundingClientRect();
       const Event = type.startsWith('pointer') ? PointerEvent : MouseEvent;
       target.dispatchEvent(new Event(type, {
         bubbles: true, cancelable: true, composed: true, view: window, detail: 1, button: 0, buttons,
-        clientX: r.left + r.width / 2, clientY: r.top + h * hour, pointerId: 1, pointerType: 'mouse', isPrimary: true,
+        clientX: r.left + r.width / 2, clientY: r.top + h * r.height / DAY, pointerId: 1, pointerType: 'mouse', isPrimary: true,
       }));
     };
     try {
@@ -324,7 +349,8 @@
   // Where the pointer is, as a column and hours below that column's midnight.
   function locate(g, e) {
     const rects = g.cells.map((c) => c.getBoundingClientRect());
-    const col = rects.findIndex((r) => e.clientX < r.right);
+    const rtl = rects[0].left > rects.at(-1).left;
+    const col = rects.findIndex((r) => rtl ? e.clientX >= r.left : e.clientX < r.right);
     return { col: col < 0 ? rects.length - 1 : col, h: (e.clientY - rects[0].top) / g.hour };
   }
 
@@ -352,21 +378,22 @@
   function begin(e) {
     const hours = startHour();
     const g = hours && grid();
-    if (!g || e.button !== 0 || e.ctrlKey || e.pointerType === 'touch' || !g.row.contains(e.target)) return null;
+    if (!g || !e.isPrimary || e.button !== 0 || e.ctrlKey || e.pointerType === 'touch' || !g.row.contains(e.target)) return null;
     const { col, h } = locate(g, e);
-    const d = { g, hours, col, grab: col * DAY + h, x: e.clientX, y: e.clientY, last: e, moved: false, own: h > DAY };
+    const d = { pointerId: e.pointerId, dates: dates(g), g, hours, col, grab: col * DAY + h, x: e.clientX, y: e.clientY, last: e, moved: false, own: h > DAY };
 
     const shown = e.target.closest(`${CHIP}, .dsa-box`);
     if (!shown) return { ...d, mode: 'create', own: d.own && !!g.cells[col + 1] }; // the last column has no next day to use
     const ours = shown.matches('.dsa-box');
     d.chip = ours ? chipOf.get(shown) : shown;
-    if (!d.chip?.isConnected) return null;
+    if (!d.chip?.isConnected || !d.chip.dataset.eventid) return null;
     d.event = eventOf(g, d.chip);
     d.own = ours;
     // Can't be moved, e.g. someone else's event. Our boxes still need to pass clicks on.
     if (!('dragsourceType' in d.chip.dataset) || d.event.start < hours) return ours ? { ...d, mode: 'click' } : null;
     const box = shown.getBoundingClientRect();
-    const edge = box.bottom - e.clientY <= Math.min(8, box.height / 3) && handleOf(d.event.parts.at(-1));
+    const resizable = ours ? shown.classList.contains('dsa-resizable') : handleOf(d.chip);
+    const edge = resizable && box.bottom - e.clientY <= Math.min(8, box.height / 3);
     return { ...d, mode: edge ? 'resize' : 'move' };
   }
 
@@ -396,9 +423,9 @@
   }
 
   function update(d) {
-    if (d.mode === 'click') return;
-    if (!d.moved && Math.hypot(d.last.clientX - d.x, d.last.clientY - d.y) < 4) return;
     if (!d.moved) {
+      if (Math.hypot(d.last.clientX - d.x, d.last.clientY - d.y) < 4) return;
+      if (d.mode === 'click') return cancel(); // dragging a read-only event isn't a click
       d.moved = true;
       d.look = lookOf(d.event?.parts[0]);
       if (d.own) takeOver(d);
@@ -415,10 +442,11 @@
         takeOver(d);
       } else if (d.mode === 'resize') fade(d, 0);
     }
-    draw(d, a, b);
+    if (shown?.[1] !== a || shown[2] !== b) draw(d, a, b);
   }
 
   function takeOver(d) {
+    if (d.mode !== 'create') root.classList.add('dsa-dragging');
     fade(d, d.mode === 'resize' ? 0 : 0.5);
     requestAnimationFrame(() => autoscroll(d));
   }
@@ -433,10 +461,7 @@
     const r = d.g.scroller.parentElement.getBoundingClientRect();
     const y = d.last.clientY;
     const by = y < r.top + 30 ? y - r.top - 30 : y > r.bottom - 30 ? y - r.bottom + 30 : 0;
-    if (by) {
-      d.g.scroller.scrollTop += clamp(by / 3, -12, 12);
-      draw(d, ...result(d));
-    }
+    if (by) d.g.scroller.scrollTop += clamp(by / 3, -12, 12); // scroll listener updates the preview
     requestAnimationFrame(() => autoscroll(d));
   }
 
@@ -448,6 +473,7 @@
       const col = d.g.cells.findIndex((c) => c.contains(d.chip));
       const h = (px(d.chip, 'top') + px(d.chip, 'height') / 2) / d.g.hour;
       setTimeout(() => { // after the real click, which would close the popup again
+        if (!d.chip.isConnected || !sameGrid(d, grid(), startHour())) return;
         if (d.clicks > 1) d.chip.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, view: window, detail: 2 }));
         else replay(d.chip, [col, h], [col, h]);
       });
@@ -488,9 +514,10 @@
   function onPointer(e) {
     if (!e.isTrusted) return; // only real input; this also skips our own replays
     const { type } = e;
+    if (type.startsWith('pointer') && drag && drag.pointerId !== e.pointerId) return;
     if (type === 'pointerdown') {
-      swallowClick = false;
       if (drag) cancel();
+      swallowClick = false;
       drag = begin(e);
       owned = !!drag?.own;
       if (!drag) return;
@@ -504,9 +531,12 @@
 
     const d = drag;
     if (type === 'pointermove' || type === 'pointerup') d.last = e;
-    if (type === 'pointermove') update(d);
-    if (type === 'mouseup') {
-      drag = null;
+    if (type === 'pointermove') {
+      if (!(e.buttons & 1)) return cancel(); // mouseup outside the browser
+      update(d);
+    }
+    if (type === 'mouseup' && e.button === 0) {
+      endDrag();
       d.clicks = e.detail;
       if (d.own) swallowClick = true;
       if (d.own || d.cover) finish(d);
@@ -519,8 +549,16 @@
     if (e.type === 'mousedown') e.preventDefault();
   }
 
-  function cancel() {
+  function endDrag() {
+    const { g, pointerId } = drag;
     drag = null;
+    root.classList.remove('dsa-dragging');
+    if (g.row.isConnected && g.row.hasPointerCapture(pointerId)) g.row.releasePointerCapture(pointerId);
+  }
+
+  function cancel() {
+    if (drag.own) swallowClick = true;
+    endDrag();
     clear();
   }
 
@@ -585,8 +623,7 @@
   }
 
   function draw(d, a, b) {
-    const g = grid();
-    if (!g) return;
+    const g = d.g;
     shown = [d, a, b];
     const label = timeText(g, a, b);
     const parts = split(a, b, d.hours).filter((p) => g.cells[p.col]);
@@ -614,10 +651,7 @@
     window.addEventListener(t, onPointer, true);
   window.addEventListener('keydown', (e) => {
     if (!drag || !e.isTrusted || e.key !== 'Escape') return;
-    if (drag.own) {
-      e.stopImmediatePropagation();
-      swallowClick = true;
-    }
+    if (drag.own) e.stopImmediatePropagation();
     cancel();
   }, true);
   // Calendar's hover cards and right-click menu need to reach its own element.
@@ -636,7 +670,7 @@
   const init = () => {
     document.head.append(style, replayStyle, fadeStyle, hideStyle); // hiding wins over fading
     replayStyle.disabled = true;
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'data-datekey', 'data-dragsource-type'] });
     observer.observe(root, { attributes: true, attributeFilter: ['data-day-start'] });
     refresh();
   };

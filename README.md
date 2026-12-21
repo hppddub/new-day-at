@@ -30,3 +30,9 @@ No data is collected, stored, or sent. See [PRIVACY.md](PRIVACY.md).
 ---
 
 Not made, endorsed or sponsored by Google. Google Calendar is a trademark of Google LLC.
+
+## Regression tests
+
+With Python 3 and Chrome installed, run `python -m pip install playwright` in a virtual environment, then `python tests/calendar.py`. The suite runs against a local Calendar fixture with simulated storage. It needs no Google account. Playwright and the tests are excluded from the extension package.
+
+Before release, check a disposable overnight event in live Calendar on macOS and Windows. Compare the resize cursor with a daytime event, drag across midnight, cancel with Escape, and verify the saved time after reload. The fixture cannot verify Google's current markup or saving behavior.

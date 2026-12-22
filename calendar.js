@@ -178,7 +178,8 @@
 
   function lookOf(chip, edge) {
     const s = chip && getComputedStyle(chip);
-    const text = chip?.children[1];
+    // A custom colour adds a sibling before Calendar's clipped date/description.
+    const text = chip && [...chip.children].findLast(e => e.offsetHeight > 1 && e.innerText.trim());
     const leaf = text && ([...text.querySelectorAll('*')].find((e) => !e.children.length && e.innerText) ?? text);
     return {
       title: text?.innerText.split('\n')[0].replace(/,\s*$/, '') || '(No title)',
@@ -199,17 +200,36 @@
     return 'transparent';
   }
 
+  function drawLabels({ labels, hour }, hours) {
+    const list = labels?.firstElementChild;
+    if (!list) return;
+    const source = [...list.children];
+    const add = (text, top) => {
+      if (!text) return;
+      const label = document.createElement('div');
+      label.className = text.className + ' dsa-label';
+      label.style.cssText = `display:block;position:absolute;right:8px;white-space:nowrap;top:${top}px`;
+      label.textContent = text.textContent;
+      list.append(label);
+    };
+    // Calendar hides the first tick. Keep its localized text inside the scroll area.
+    const midnight = source[0]?.firstElementChild;
+    if (!hours && midnight && !midnight.offsetHeight) add(midnight, 0);
+    for (let h = 0; h <= hours; h++) add(source[h]?.firstElementChild, (DAY + h) * hour - 8);
+  }
+
   function render(g, hours) {
     draftBox = null;
     reset();
-    style.disabled = !g;
-    if (!g) {
+    style.disabled = !g || !hours;
+    if (!g || !hours) {
+      if (g) drawLabels(g, 0);
       document.querySelectorAll('.dsa-extra, .dsa-box').forEach((e) => e.remove());
       boxes.clear();
       hideStyle.textContent = '';
       return;
     }
-    const { cells, row, labels, hour } = g;
+    const { cells, row, hour } = g;
     const extra = hours * hour;
     const full = DAY * hour;
 
@@ -223,17 +243,7 @@
     };
     for (const k in vars) root.style.setProperty('--dsa-' + k, vars[k]);
 
-    const list = labels?.firstElementChild;
-    const source = list ? [...list.children] : [];
-    for (let h = 0; h <= hours; h++) {
-      const text = source[h]?.firstElementChild;
-      if (!text) continue;
-      const l = document.createElement('div');
-      l.className = text.className + ' dsa-label';
-      l.style.cssText = `display:block;position:absolute;right:8px;white-space:nowrap;top:${full + h * hour - 8}px`;
-      l.textContent = text.textContent;
-      list.append(l);
-    }
+    drawLabels(g, hours);
 
     const lefts = cells.map((c) => c.getBoundingClientRect().left);
     cells.forEach((cell, i) => {
@@ -302,7 +312,7 @@
 
   function refresh() {
     const hours = startHour();
-    const g = hours && grid();
+    const g = (hours || root.dataset.dayStart === '0') && grid();
     const active = drag ?? shown?.[0];
     if (active && !sameGrid(active, g, hours)) {
       if (drag) cancel();
@@ -330,7 +340,7 @@
       height: 3000px !important; min-height: 3000px !important; max-height: none !important; align-self: flex-start !important }
     ${ROW} { overflow: visible !important }`;
 
-  function replay(target, from, to) {
+  function replay(target, from, to, horizontal = false) {
     const g = grid();
     if (!g || !target?.isConnected || !g.cells[from[0]] || !g.cells[to[0]]) return clear();
     const { scroller, labels } = g;
@@ -338,18 +348,22 @@
     style.disabled = true;
     replayStyle.disabled = false;
     scroller.scrollTop = 0;
+    // Overlapping events can occupy only one side of the day column.
+    const source = g.cells[from[0]].getBoundingClientRect();
+    const chip = target.matches(CHIP) && target.getBoundingClientRect();
+    const fraction = chip ? clamp((chip.left + chip.width / 2 - source.left) / source.width, 0.05, 0.95) : 0.5;
     const send = (type, [col, h], buttons) => {
       const r = g.cells[col].getBoundingClientRect();
       const Event = type.startsWith('pointer') ? PointerEvent : MouseEvent;
       target.dispatchEvent(new Event(type, {
         bubbles: true, cancelable: true, composed: true, view: window, detail: 1, button: 0, buttons,
-        clientX: r.left + r.width / 2, clientY: r.top + h * r.height / DAY, pointerId: 1, pointerType: 'mouse', isPrimary: true,
+        clientX: r.left + r.width * fraction, clientY: r.top + h * r.height / DAY, pointerId: 1, pointerType: 'mouse', isPrimary: true,
       }));
     };
     try {
       for (const t of ['pointerdown', 'mousedown']) send(t, from, 1);
       // Start a horizontal drag in the source column before entering the destination.
-      if (from[0] !== to[0] && from[1] === to[1]) {
+      if (horizontal) {
         for (const t of ['pointermove', 'mousemove']) send(t, [from[0], from[1] + 0.5], 1);
       }
       for (const t of ['pointermove', 'mousemove', 'pointermove', 'mousemove']) send(t, to, 1);
@@ -478,7 +492,10 @@
     // Keep the start inside the shifted day under the pointer.
     const day = Math.floor((start - hours) / DAY) + col - d.col;
     const top = Math.max(day, 0) * DAY + hours;
-    const a = clamp(start + snap(col * DAY + h - grab), top, Math.min(top + DAY, d.g.cells.length * DAY) - 0.25);
+    // A mostly horizontal move can drift a little past the usual half-slot threshold.
+    const drift = h - (grab - d.col * DAY);
+    const shift = col !== d.col && Math.abs(drift) < 0.16 ? 0 : snap(drift);
+    const a = clamp(start + (col - d.col) * DAY + shift, top, Math.min(top + DAY, d.g.cells.length * DAY) - 0.25);
     return [a, a + end - start];
   }
 
@@ -569,8 +586,10 @@
       const delta = (a % DAY) - (start % DAY);
       const rest = Math.abs(delta) < 1e-6 ? 0 : delta; // five-minute times can differ by rounding noise
       const from = DAY / 2 - rest / 2;
-      const extra = rest === 0 ? 0 : Math.sign(a - start) * 0.1; // Calendar drops any incomplete quarter hour
-      replay(parts[0], [first, from], [Math.floor(a / DAY), from + rest + extra]);
+      // Calendar truncates the whole displacement, including days. Even a level
+      // drop needs margin inside the slot or pixel rounding can lose 15 minutes.
+      const extra = Math.sign(a - start) * 0.1;
+      replay(parts[0], [first, from], [Math.floor(a / DAY), from + rest + extra], rest === 0);
     }
   }
 

@@ -180,7 +180,7 @@ with sync_playwright() as playwright:
     assert js("window.preview === document.querySelector('.dsa-ghost').firstChild")
     mouse.move(x+120,y)
     mouse.up()
-    assert js("actions.length === 1 && actions[0][1] === 300"), js("actions")
+    assert js("actions.length === 1 && actions[0][1] === 290"), js("actions")
     reset("chip(0,23,24);chip(1,0,5)")
     assert js("[...document.querySelectorAll('.dsa-box')].map(c=>c.classList.contains('dsa-resizable'))") == [False, True]
     reset("setup(1); chip(0,23,24).children[1].innerText='Work\\n23:00 – 02:30'")
@@ -221,10 +221,38 @@ with sync_playwright() as playwright:
         mouse.down()
         mouse.move(x+120*(destination-source),y)
         mouse.up()
-        assert js("actions") == [["a",destination*120+60,720]], js("actions")
-        assert js("moves[0][0]") == source*120+60
-        assert js("moves.at(-1)") == [destination*120+60,720]
+        drop_y = 720 + 6*(destination-source)
+        assert js("actions") == [["a",destination*120+50,drop_y]], js("actions")
+        assert js("moves[0][0]") == source*120+50
+        assert js("moves.at(-1)") == [destination*120+50,drop_y]
     print("Same-time moves in both directions passed")
+
+    for left in (0, 72):
+        reset(f"moves.length=0;var narrow=chip(1,22,24);chip(2,0,2);narrow.style.width='46px';narrow.style.left='{left}px'")
+        x,y = point()
+        mouse.move(x,y)
+        mouse.down()
+        mouse.move(x+120,y)
+        mouse.up()
+        assert js("moves[0][0]") == 120+left+23
+        assert js("actions[0][1]") == 240+left+23
+    print("Narrow chips on either side of the column passed")
+
+    # Minor cross-day drift should keep the time. A deliberate quarter-hour still moves it.
+    for direction in (-1,1):
+        for dy in (-15,-10,-8,0,8,10,15):
+            reset("setup(5);moves.length=0;chip(2,23,24);chip(3,0,1)")
+            x,y = point()
+            mouse.move(x,y)
+            mouse.down()
+            mouse.move(x+120*direction,y+dy,steps=3)
+            expected = 0 if abs(dy)<10 else (15 if dy>0 else -15)
+            assert js("document.querySelector('.dsa-ghost').offsetTop") == 1379+expected, (direction,dy,js("document.querySelector('.dsa-ghost').innerText"))
+            mouse.up()
+            assert js("actions[0][1]") == (2+direction)*120+50
+            if not expected:
+                assert js("actions[0][2]") == 720+6*direction
+    print("Horizontal drift and deliberate quarter-hour moves passed")
 
     # A calendar redraw can replace the underlying chips during an otherwise valid drag.
     for source,destination in [(1,2),(2,1)]:
@@ -245,7 +273,7 @@ with sync_playwright() as playwright:
                 elif redraw == "replace":
                     js("document.querySelectorAll('[data-eventchip]').forEach(c=>c.replaceWith(c.cloneNode(true)))")
                 mouse.up()
-                assert js("actions.map(a=>a.slice(0,2))") == [["a",destination*120+60]], (source,grab,redraw,js("actions"))
+                assert js("actions.map(a=>a.slice(0,2))") == [["a",destination*120+50]], (source,grab,redraw,js("actions"))
                 js(f"document.querySelectorAll('[data-eventchip]').forEach(c=>c.remove());chip({destination},22,24);chip({destination+1},0,2);void 0")
                 assert js(f"cells[{destination}].querySelector('.dsa-box').offsetHeight") == 238
                 assert js("!document.querySelector('.dsa-ghost')")
@@ -268,6 +296,22 @@ with sync_playwright() as playwright:
     mouse.up()
     assert js("actions") == [["a",60,1468]], js("actions")
     print("11pm draft extended to 12:30am passed")
+
+    # Custom colours can add a decoration before the screen-reader description.
+    for extra in ("", "<div></div>", "<span></span><span></span>"):
+        reset(f"""var c=chip(1,23,24);chip(2,0,1);
+            c.style.background='purple';
+            c.children[0].style.cssText='position:absolute;clip:rect(0,0,0,0);width:1px;height:1px';
+            c.children[0].innerText='December 14, 2026, build';
+            c.children[1].innerHTML='<span>build</span><div>11pm – 1am</div>';
+            c.insertAdjacentHTML('afterbegin','{extra}')""")
+        title = page.locator('.dsa-box').first
+        assert title.inner_text() == "build\n11pm – 1am", title.inner_text()
+        x,y = start()
+        assert page.locator(".dsa-ghost").first.inner_text().startswith('build\n')
+        page.keyboard.press("Escape")
+        mouse.up()
+    print("Custom colour titles and drag previews passed")
 
     # Simulate a quick editor appearing before or after the native draft.
     for column, left, width, expected in [(1,30,350,112),(6,480,350,238),
@@ -325,6 +369,37 @@ with sync_playwright() as playwright:
     js("row.nextElementSibling.remove()")
     assert js(count) == 1
     print("Edge autoscroll, cancellation and multiple-grid recovery passed")
+
+    # Calendar hides its first label and leaves space after the last hour.
+    js("""window.gutter = row.parentElement.previousElementSibling;
+        gutter.style.cssText='position:absolute;width:64px;height:800px;overflow:hidden';
+        gutter.firstElementChild.style.cssText='position:relative;height:1460px';
+        gutter.firstElementChild.innerHTML=Array.from({length:24}, (_,i) =>
+          '<div style="height:60px"><div class="clock" style="height:16px;display:'+
+          (i?'block':'none')+'">'+(i||12)+' AM</div></div>').join('')""")
+    for days,clock in [(7,"12 AM"), (1,"00:00"), (7,"12 AM")]:
+        reset(f"setup({days});chip(0,23,24);gutter.querySelector('.clock').textContent='{clock}'")
+        for hour in (4,0,0,8,0):
+            js(f"root.dataset.dayStart={hour}")
+            labels = js("""Array.from(gutter.querySelectorAll('.dsa-label'), l=>l.innerText)""")
+            if hour:
+                assert len(labels)==hour+1 and labels[0]==clock, labels
+                continue
+            assert labels == [clock,clock], labels
+            assert js("!document.querySelector('.dsa-box,.dsa-lane,.dsa-moved,.dsa-extra')")
+            for scroll in (0, 660):
+                assert js("""scroll => {
+                  gutter.scrollTop=scroll;
+                  const r=gutter.getBoundingClientRect();
+                  return [...gutter.querySelectorAll('.dsa-label')].some(l=>{
+                    const b=l.getBoundingClientRect();
+                    return b.height>0 && b.top>=r.top && b.bottom<=r.bottom &&
+                      (scroll ? b.bottom>r.bottom-30 : b.top<r.top+20);
+                  });
+                }""",scroll)
+    js("gutter.querySelector('.dsa-label').remove()")
+    assert js("gutter.querySelectorAll('.dsa-label').length") == 2
+    print("Midnight labels, repeated switches, day/week views and 24-hour clock passed")
 
     page.goto("about:blank")
     page.set_content((ROOT / "popup.html").read_text())

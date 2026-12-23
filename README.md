@@ -6,7 +6,7 @@ Say you’re coding from 11pm Wednesday to 3am Thursday. Normally, any chunk aft
 
 # Some Notes:
 
-- Changing the start hour doesn't mess up event times, dates, reminders, or other Google Calendar features. 
+- Changing the start hour doesn't (or at least it shouldn't) mess up event times, dates, reminders, or other Google Calendar features. 
 - All-day events stay on their original dates.
 - In Day view and the last column of Week view, Google Calendar unfortunately isn't able to load the following day. 
 

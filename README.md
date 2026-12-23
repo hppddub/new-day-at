@@ -2,7 +2,7 @@
 
 A lightweight Chrome extension that lets you choose when your days restart in Google Calendar.
 
-Say you’re coding from 11pm Wednesday to 3am Thursday. Normally, any chunk after midnight would get pushed to the top of Thursday's column, which I think is really ugly and annoying to scroll for. But with New Day At, you can instead set your day to start at **4am**. Now, the whole session appears in Wednesday’s column, making it more convenient and clean to look at and edit! (yes, that is all this extension does.)
+Say you’re coding from 11pm Wednesday to 3am Thursday. Normally, any chunk after midnight would get pushed to the top of Thursday's column, which I think is really ugly and annoying to scroll for. But with New Day At, you can instead set your day to start at 4am. Now, the whole session appears in Wednesday’s column, making it more convenient and clean to look at and edit! (yes, that is all this extension does.)
 
 # Some Notes:
 

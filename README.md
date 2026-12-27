@@ -4,7 +4,11 @@ A lightweight Chrome extension that lets you choose when your days restart in Go
 
 Say you’re coding from 11pm Wednesday to 3am Thursday. Normally, any chunk after midnight would get pushed to the top of Thursday's column, which I think is really ugly and annoying to scroll for. But with New Day At, you can instead set your day to start at 4am. Now, the whole session appears in Wednesday’s column, making it more convenient and clean to look at and edit! (yes, that is all this extension does.)
 
-## Some Notes
+## Productivity?
+
+
+
+## Some notes
 
 - Changing the start hour doesn't (or at least it shouldn't) mess up event times, dates, reminders, or other Google Calendar features. 
 - All-day events stay on their original dates.
@@ -15,12 +19,12 @@ Say you’re coding from 11pm Wednesday to 3am Thursday. Normally, any chunk aft
 A CHROME WEB STORE LISTING IS COMING SOON!
 
 1. [Download the ZIP](https://github.com/hppddub/new-day-at/archive/refs/heads/main.zip) and unzip it somewhere you’ll keep it.
-2. Open `chrome://extensions` and turn on **Developer mode**.
-3. Click **Load unpacked** and select the extracted `new-day-at-main` folder containing `manifest.json`.
-4. Open or refresh [Google Calendar](https://calendar.google.com/calendar/) in **Week** or **Day** view.
-5. Click the Extensions puzzle piece in Chrome’s toolbar and choose **New Day At**. Pick any whole hour from midnight through 8am.
+2. Open `chrome://extensions` and turn on Developer mode.
+3. Click `Load unpacked` and select the extracted `new-day-at-main` folder containing `manifest.json`.
+4. Open or refresh [Google Calendar](https://calendar.google.com/calendar/) in Week or Day view.
+5. Click the Extensions puzzle piece in Chrome’s toolbar and choose `New Day At`. Pick any whole hour from midnight through 8am.
 
-The default is **4am** (my sleep schedule is cooked). Choose **midnight** to return to the usual layout.
+The default is 4am (my sleep schedule is cooked). Choose midnight to return to the usual layout.
 
 ## Privacy
 

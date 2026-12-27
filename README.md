@@ -6,7 +6,7 @@ Say you’re coding from 11pm Wednesday to 3am Thursday. Normally, any chunk aft
 
 ## Productivity?
 
-
+I think the reason why I find this extension so helpful is because typically once midnight rolls around I stop wanting to allocate time for productive tasks because I don't want to scroll up to the top of the calendar and the lack of visual connectivity throws me off. Because of this, I'm able to see more space at the bottom of my calendar which makes me populate more of my night with productive tasks so I become more productive. Wow! (this is just my personal experience, benefits may vary.)
 
 ## Some notes
 
